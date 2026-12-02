@@ -1,18 +1,7 @@
-import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
+import { supabase } from '@/lib/supabase';
 
 export async function GET() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  if (!url || !key) {
-    return NextResponse.json(
-      { connected: false, error: 'Environment variables fehlen' },
-      { status: 500 }
-    );
-  }
-
-  const supabase = createClient(url, key);
   const { error } = await supabase.auth.getSession();
 
   if (error) {
@@ -22,5 +11,8 @@ export async function GET() {
     );
   }
 
-  return NextResponse.json({ connected: true, url });
+  return NextResponse.json({
+    connected: true,
+    url: process.env.NEXT_PUBLIC_SUPABASE_URL,
+  });
 }
