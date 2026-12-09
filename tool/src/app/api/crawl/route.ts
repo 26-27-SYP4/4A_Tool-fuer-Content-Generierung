@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import * as cheerio from "cheerio";
+import { supabase } from "@/lib/supabase";
 
 type CrawledPage = {
   url: string;
   titel: string;
   meta_beschreibung: string;
   h1: string;
+  ueberschriften: string[];
   text: string;
   linksGefunden: number;
 };
@@ -14,6 +16,8 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const startUrlRaw = typeof body?.url === "string" ? body.url.trim() : "";
+    const kundeId =
+      typeof body?.kunde_id === "string" ? body.kunde_id.trim() : "";
     const maxPages =
       typeof body?.maxPages === "number" && body.maxPages > 0
         ? Math.min(body.maxPages, 50)
@@ -67,8 +71,16 @@ export async function POST(req: Request) {
         const meta_beschreibung =
           $('meta[name="description"]').attr("content")?.trim() || "";
         const h1 = $("h1").first().text().trim();
-        const rawText =
-          $("main").text().trim() || $("body").text().trim();
+
+        const ueberschriften: string[] = [];
+        $("h1, h2, h3").each((_, el) => {
+          const heading = $(el).text().replace(/\s+/g, " ").trim();
+          if (heading) {
+            ueberschriften.push(heading);
+          }
+        });
+
+        const rawText = $("main").text().trim() || $("body").text().trim();
         const text = rawText.replace(/\s+/g, " ").trim();
 
         const discoveredInternalLinks: string[] = [];
@@ -89,8 +101,7 @@ export async function POST(req: Request) {
                 queue.push(cleanUrl);
               }
             }
-          } catch {
-          }
+          } catch {}
         });
 
         results.push({
@@ -98,7 +109,8 @@ export async function POST(req: Request) {
           titel,
           meta_beschreibung,
           h1,
-          text: text.slice(0, 1000), 
+          ueberschriften,
+          text: text.slice(0, 1000),
           linksGefunden: discoveredInternalLinks.length,
         });
       } catch {
@@ -106,10 +118,40 @@ export async function POST(req: Request) {
       }
     }
 
+    let gespeichert = false;
+
+    if (kundeId && results.length > 0) {
+      const rows = results.map((page) => ({
+        kunde_id: kundeId,
+        url: page.url,
+        titel: page.titel,
+        ueberschriften: page.ueberschriften,
+        text: page.text,
+        gecrawlt_am: new Date().toISOString(),
+      }));
+
+      const { error: dbError } = await supabase
+        .from("crawl_seiten")
+        .insert(rows);
+
+      if (dbError) {
+        console.error("Supabase-Fehler beim Speichern:", dbError);
+        return NextResponse.json(
+          {
+            error: `Crawl erfolgreich, aber Speichern in Supabase fehlgeschlagen: ${dbError.message}`,
+          },
+          { status: 500 }
+        );
+      }
+
+      gespeichert = true;
+    }
+
     return NextResponse.json({
       success: true,
       startUrl: startUrl.toString(),
       anzahlSeiten: results.length,
+      gespeichert,
       seiten: results,
     });
   } catch (err) {
