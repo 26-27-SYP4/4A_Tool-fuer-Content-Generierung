@@ -1,26 +1,35 @@
 import { NextResponse } from "next/server";
 import * as cheerio from "cheerio";
-import { supabase } from "@/lib/supabase";
+import { requireAuth } from "@/lib/auth-server";
+import { CRAWLER_USER_AGENT, fetchRobotsPolicy } from "@/lib/robots";
+import { toCrawlSeitenRows, type CrawledPage } from "@/lib/crawl-format";
 
-type CrawledPage = {
-  url: string;
-  titel: string;
-  meta_beschreibung: string;
-  h1: string;
-  ueberschriften: string[];
-  text: string;
-  linksGefunden: number;
-};
+const MAX_TEXT_LENGTH = 5000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    // 1. Serverseitige Auth-Pruefung (nur eingeloggte Mitarbeiter duerfen crawlen)
+    const auth = await requireAuth(req);
+    if (auth.errorResponse) {
+      return auth.errorResponse;
+    }
+    const { supabase } = auth;
+
+    const body = (await req.json()) as {
+      url?: unknown;
+      kunde_id?: unknown;
+      maxPages?: unknown;
+    } | null;
     const startUrlRaw = typeof body?.url === "string" ? body.url.trim() : "";
     const kundeId =
       typeof body?.kunde_id === "string" ? body.kunde_id.trim() : "";
     const maxPages =
       typeof body?.maxPages === "number" && body.maxPages > 0
-        ? Math.min(body.maxPages, 50)
+        ? Math.min(Math.floor(body.maxPages), 50)
         : 15;
 
     if (!startUrlRaw) {
@@ -33,6 +42,10 @@ export async function POST(req: Request) {
     let startUrl: URL;
     try {
       startUrl = new URL(startUrlRaw);
+      if (startUrl.protocol !== "http:" && startUrl.protocol !== "https:") {
+        throw new Error("Unsupported protocol");
+      }
+      startUrl.hash = "";
     } catch {
       return NextResponse.json(
         { error: "Ungültiges URL-Format (z. B. https://example.com)." },
@@ -40,19 +53,46 @@ export async function POST(req: Request) {
       );
     }
 
+    // 2. robots.txt der Ziel-Domain abrufen und beachten
+    const robots = await fetchRobotsPolicy(startUrl.origin);
+
     const visited = new Set<string>();
     const queue: string[] = [startUrl.toString()];
     const results: CrawledPage[] = [];
+    let uebersprungenDurchRobots = 0;
+    let lastRequestAt = 0;
 
     while (queue.length > 0 && results.length < maxPages) {
       const currentUrlStr = queue.shift()!;
       if (visited.has(currentUrlStr)) continue;
       visited.add(currentUrlStr);
 
+      let currentUrl: URL;
+      try {
+        currentUrl = new URL(currentUrlStr);
+      } catch {
+        continue;
+      }
+
+      if (!robots.isAllowed(currentUrl)) {
+        uebersprungenDurchRobots += 1;
+        continue;
+      }
+
+      // 3. Rate-Limiting: maximal 1 Anfrage pro Sekunde (bzw. Crawl-Delay aus robots.txt)
+      if (lastRequestAt > 0) {
+        const elapsed = Date.now() - lastRequestAt;
+        const waitMs = robots.crawlDelayMs - elapsed;
+        if (waitMs > 0) {
+          await sleep(waitMs);
+        }
+      }
+      lastRequestAt = Date.now();
+
       try {
         const response = await fetch(currentUrlStr, {
           headers: {
-            "User-Agent": "SEO-Blog-Werkstatt-Crawler/1.0",
+            "User-Agent": CRAWLER_USER_AGENT,
           },
           signal: AbortSignal.timeout(8000),
         });
@@ -97,11 +137,17 @@ export async function POST(req: Request) {
               resolved.hash = "";
               const cleanUrl = resolved.toString();
               discoveredInternalLinks.push(cleanUrl);
-              if (!visited.has(cleanUrl) && !queue.includes(cleanUrl)) {
+              if (
+                !visited.has(cleanUrl) &&
+                !queue.includes(cleanUrl) &&
+                robots.isAllowed(resolved)
+              ) {
                 queue.push(cleanUrl);
               }
             }
-          } catch {}
+          } catch {
+            // Ungueltige href-Attribute ignorieren
+          }
         });
 
         results.push({
@@ -110,7 +156,7 @@ export async function POST(req: Request) {
           meta_beschreibung,
           h1,
           ueberschriften,
-          text: text.slice(0, 1000),
+          text: text.slice(0, MAX_TEXT_LENGTH),
           linksGefunden: discoveredInternalLinks.length,
         });
       } catch {
@@ -118,17 +164,27 @@ export async function POST(req: Request) {
       }
     }
 
+    // 4. Schema-kompatibles, duplikatfreies Speichern in `crawl_seiten` mit authentifiziertem User-Client
     let gespeichert = false;
 
     if (kundeId && results.length > 0) {
-      const rows = results.map((page) => ({
-        kunde_id: kundeId,
-        url: page.url,
-        titel: page.titel,
-        ueberschriften: page.ueberschriften,
-        text: page.text,
-        gecrawlt_am: new Date().toISOString(),
-      }));
+      const rows = toCrawlSeitenRows(kundeId, results);
+
+      // Alte Crawl-Seiten des Kunden entfernen, damit mehrfaches Crawlen keine Duplikate erzeugt
+      const { error: deleteError } = await supabase
+        .from("crawl_seiten")
+        .delete()
+        .eq("kunde_id", kundeId);
+
+      if (deleteError) {
+        console.error("Supabase-Fehler beim Bereinigen alter crawl_seiten:", deleteError);
+        return NextResponse.json(
+          {
+            error: `Crawl erfolgreich, aber Bereinigen alter Crawl-Daten fehlgeschlagen: ${deleteError.message}`,
+          },
+          { status: 500 }
+        );
+      }
 
       const { error: dbError } = await supabase
         .from("crawl_seiten")
@@ -151,6 +207,9 @@ export async function POST(req: Request) {
       success: true,
       startUrl: startUrl.toString(),
       anzahlSeiten: results.length,
+      robotsTxtGefunden: robots.found,
+      uebersprungenDurchRobots,
+      rateLimitMs: robots.crawlDelayMs,
       gespeichert,
       seiten: results,
     });

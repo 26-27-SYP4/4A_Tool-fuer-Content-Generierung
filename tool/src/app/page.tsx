@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { toCrawlSeitenRows, type CrawledPage } from "@/lib/crawl-format";
 import type { User } from "@supabase/supabase-js";
 
 type Kunde = {
@@ -11,15 +12,6 @@ type Kunde = {
   profil?: Record<string, unknown> | null;
   startbegriffe?: unknown;
   created_at?: string;
-};
-
-type CrawledPage = {
-  url: string;
-  titel: string;
-  meta_beschreibung: string;
-  h1: string;
-  text: string;
-  linksGefunden: number;
 };
 
 export default function Home() {
@@ -45,6 +37,7 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [savingCrawl, setSavingCrawl] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [robotsInfo, setRobotsInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [seiten, setSeiten] = useState<CrawledPage[]>([]);
 
@@ -160,6 +153,7 @@ export default function Home() {
       setAktiverKunde(null);
       setSeiten([]);
       setSaveMessage(null);
+      setRobotsInfo(null);
     }
   }
 
@@ -175,12 +169,19 @@ export default function Home() {
     setSaveMessage(null);
     setError(null);
 
-    const rows = seiten.map((seite) => ({
-      kunde_id: aktiverKunde.id,
-      url: seite.url,
-      titel: seite.titel || null,
-      inhalt: seite.text || null,
-    }));
+    const rows = toCrawlSeitenRows(aktiverKunde.id, seiten);
+
+    // Vorherige Crawl-Seiten des Kunden loeschen, damit keine Duplikate entstehen
+    const { error: deleteError } = await supabase
+      .from("crawl_seiten")
+      .delete()
+      .eq("kunde_id", aktiverKunde.id);
+
+    if (deleteError) {
+      setError(`Bereinigen alter Crawl-Daten fehlgeschlagen: ${deleteError.message}`);
+      setSavingCrawl(false);
+      return;
+    }
 
     const { error } = await supabase.from("crawl_seiten").insert(rows);
 
@@ -188,7 +189,7 @@ export default function Home() {
       setError(`Speichern in crawl_seiten fehlgeschlagen: ${error.message}`);
     } else {
       setSaveMessage(
-        `${rows.length} Seiten für „${aktiverKunde.name}“ in Supabase gespeichert.`
+        `${rows.length} Seiten (inkl. H1, Überschriften & Meta) für „${aktiverKunde.name}“ duplikatfrei in Supabase gespeichert.`
       );
     }
 
@@ -204,26 +205,61 @@ export default function Home() {
   }
 
   async function runCrawl(targetUrl: string, kunde: Kunde | null = null) {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+
+    if (!accessToken) {
+      setError("Bitte zuerst oben rechts einloggen, um den Crawler zu starten.");
+      return;
+    }
+
     const effectiveMaxPages = getEffectiveMaxPages();
     setMaxPages(String(effectiveMaxPages));
     setAktiverKunde(kunde);
     setLoading(true);
     setError(null);
     setSaveMessage(null);
+    setRobotsInfo(null);
     setSeiten([]);
 
     try {
       const res = await fetch("/api/crawl", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: targetUrl, maxPages: effectiveMaxPages }),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          url: targetUrl,
+          maxPages: effectiveMaxPages,
+          kunde_id: kunde?.id,
+        }),
       });
 
-      const data = await res.json();
+      const data = (await res.json()) as {
+        error?: string;
+        seiten?: CrawledPage[];
+        robotsTxtGefunden?: boolean;
+        uebersprungenDurchRobots?: number;
+        rateLimitMs?: number;
+        gespeichert?: boolean;
+      };
       if (!res.ok) {
         setError(data.error || "Fehler beim Crawlen.");
       } else {
-        setSeiten(data.seiten || []);
+        const gefundeneSeiten = (data.seiten as CrawledPage[]) || [];
+        setSeiten(gefundeneSeiten);
+
+        const robotsStatus = data.robotsTxtGefunden
+          ? `robots.txt geprüft (${data.uebersprungenDurchRobots || 0} blockiert, Limit ${Math.round((data.rateLimitMs || 1000) / 1000)}s/Req)`
+          : `keine robots.txt gefunden (Limit ${Math.round((data.rateLimitMs || 1000) / 1000)}s/Req)`;
+        setRobotsInfo(robotsStatus);
+
+        if (data.gespeichert && kunde) {
+          setSaveMessage(
+            `${gefundeneSeiten.length} Seiten (inkl. H1, Überschriften & Meta) für „${kunde.name}“ automatisch und duplikatfrei in Supabase gespeichert.`
+          );
+        }
       }
     } catch {
       setError("Netzwerkfehler beim Aufruf der Crawler-Route.");
@@ -667,6 +703,7 @@ export default function Home() {
                 <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
                   <h2 style={{ margin: 0, fontSize: "1.05rem" }}>Crawl-Ergebnisse</h2>
                   <span className="badge">{seiten.length} Seiten</span>
+                  {robotsInfo && <span className="badge">{robotsInfo}</span>}
                   {aktiverKunde && (
                     <span
                       className="badge"
@@ -685,9 +722,9 @@ export default function Home() {
                     type="button"
                     onClick={handleCrawlSpeichern}
                     disabled={savingCrawl}
-                    className="btn btn-primary"
+                    className="btn"
                   >
-                    {savingCrawl ? "Speichere..." : "In crawl_seiten speichern"}
+                    {savingCrawl ? "Speichere..." : "Erneut in crawl_seiten speichern"}
                   </button>
                 )}
               </div>
@@ -740,7 +777,10 @@ export default function Home() {
                         <h3 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 600 }}>
                           {idx + 1}. {seite.titel || "Ohne Seitentitel"}
                         </h3>
-                        <span className="badge">{seite.linksGefunden} Links</span>
+                        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                          <span className="badge">{seite.ueberschriften?.length || 0} Überschriften</span>
+                          <span className="badge">{seite.linksGefunden} Links</span>
+                        </div>
                       </div>
 
                       <a
