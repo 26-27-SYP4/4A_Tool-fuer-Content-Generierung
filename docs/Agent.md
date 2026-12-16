@@ -1,220 +1,220 @@
-# Soll-Ist-Analyse & Arbeitspakete bis zum Sprintwechsel (23.12.2026)
+# Projektstatus & Arbeitspakete (Sprint-Planung)
 
-**Stand der Analyse:** 16.12.2026  
-**Zieltermin:** 23.12.2026 (Sprintwechsel)  
-**Grundlage:** Abgleich von `/docs` (`Anforderungen.md`, `Fachkonzept.md`, `SolutionDesign.md`, `Risiko.md`, `StakeholderAnalyse.md`, `Entscheidung_Cloudflare.md`, `Arbeiten_mit_KI.md`, `KRUGAblauf.bpmn`, `ERD.png`), `supabase/` sowie dem aktuellen Quellcode in `tool/` und `testseite/`.
-
----
-
-## 1. Soll-Ist-Abgleich
-
-### 1.1 Bereits umgesetzt (Ist-Zustand)
-
-- **Datenbank-Schema & Storage (`supabase/`):**
-  - Initiale Migration `supabase/migrations/20261104101403_init_schema.sql` mit allen 6 produktiven Tabellen (`kunden`, `crawl_seiten`, `suchbegriffe`, `vorlagen`, `beitraege`, `bilder`), SEO-CHECK-Constraints (`titel <= 100`, `meta_titel <= 60`, `meta_beschreibung <= 160`), Status-Constraints (`entwurf`, `veroeffentlicht`, `offline`), Unique-Constraints, RLS-Policies sowie dem öffentlichen Storage-Bucket `blog-images`.
-  - `supabase/seed.sql` mit Start-Vorlage (`Ratgeber Standard (Version 1)`).
-- **Tool-Basis, Auth & Kundenverwaltung (`tool/`):**
-  - Next.js 16 + TypeScript App mit zentralem Supabase-Client (`tool/src/lib/supabase.ts`).
-  - Inline-Login/Logout via Supabase Auth im Header von `tool/src/app/page.tsx`.
-  - Kunden anlegen (`name`, `url`), auflisten, durchsuchen und löschen in der Tabelle `kunden`.
-- **Basis-Web-Crawler (`tool/`):**
-  - Cheerio-basierter Crawler in `tool/src/app/api/crawl/route.ts` (extrahiert `title`, `meta description`, `h1`, `h1–h3`, Fließtext, interne Links; Hard-Limit max. 50 Seiten).
-  - Anzeige der Crawl-Ergebnisse in `tool/src/app/page.tsx` und clientseitiges Speichern in `crawl_seiten`.
-- **Testseite-Basispräsenz & Cloudflare-Hosting (`testseite/`):**
-  - Vollständige Firmen-Basispräsenz für den fiktiven Betrieb *„Malerei Beispiel“* (`testseite/src/data/betrieb.ts`) mit Startseite (`/`), dynamischen Leistungsseiten (`/leistungen/[slug]`), Über uns (`/ueber-uns`), Kontakt (`/kontakt`) und statischem Blog-Platzhalter (`/blog`).
-  - Cloudflare-Deployment via `@opennextjs/cloudflare` und `wrangler.jsonc` eingerichtet und live erreichbar.
-
-### 1.2 Noch offen / Abweichungen gegenüber `/docs`
-
-- **Etappe 1 (Crawler, Sicherheit & Architektur-Lücken):**
-  - **Crawler:** Keine `robots.txt`-Prüfung und kein Rate-Limiting (max. 1 Anfrage/Sekunde) in `tool/src/app/api/crawl/route.ts`.
-  - **Schema-Bug & Datenverlust:** `tool/src/app/api/crawl/route.ts` versucht serverseitig nicht existierende Spalten (`ueberschriften`, `text`, `gecrawlt_am`) ohne User-Session in `crawl_seiten` zu schreiben; das clientseitige Speichern in `tool/src/app/page.tsx` verwirft dafür `h1`, `ueberschriften` und `meta_beschreibung`, schneidet Text bei 1.000 Zeichen ab und erzeugt bei wiederholtem Crawlen Duplikate.
-  - **Sicherheit (kritisch):** `docs/Geheim.md` enthält Zugangsdaten/API-Keys im Klartext im Repository (Verstoß gegen `Anforderungen.md` & `Arbeiten_mit_KI.md`). Zudem prüfen API-Routen in `tool/` noch keine Authentifizierung (Risiko unautorisierter API-Kosten auf der Live-URL).
-  - **Altlasten & Setup:** Doppelter Supabase-Client (`tool/src/app/lib/supabase.ts`), ungenutzte `tool/src/app/components/AuthGuard.tsx` (zeigt auf gelöschte `/login`-Route), Tippfehler-Route `tool/src/app/api/test-superbase/route.ts`, fehlende `.env.example`-Dateien und fehlende `@opennextjs/cloudflare`-/`wrangler.jsonc`-Konfiguration in `tool/`.
-- **Etappe 2 (KI-Unternehmensprofil & Startbegriffe – Gemini Prompt 1):**
-  - Komplett offen: Keine Gemini-Integration, kein `zod`, keine API-Route, keine Nutzung von `vorlagen.prompt_1`, `kunden.profil` und `kunden.startbegriffe`, keine Kunden-Detailansicht / Etappen-Führung.
-- **Etappe 3 (Automatisierte Keyword-Recherche – Mangools API & Vorfilter):**
-  - Komplett offen: Keine Mangools-Anbindung (`/kwfinder/related-keywords`, `/kwfinder/serps`), kein HTTP-429-Handling (`retry_after` vs. Credit-Limit-Abbruch), kein Max-9-Calls-Limit, keine code-seitige Vorfilterung (Volumen < 20, Konkurrenzmarken, Kaufabsicht), keine Speicherung/Auswahl in `suchbegriffe`.
-- **Etappe 4 (KI-Beitrags- & Bildgenerierung – Gemini Prompt 2 + WebP-Pipeline):**
-  - Komplett offen: Keine Blog-Generierung im 5-Block-Schema (`ueberschrift`, `absatz`, `bild`, `liste`, `faq`) auf österreichischem Deutsch ohne Halluzinationen, keine `zod`-Validierung inkl. 1x Auto-Retry, keine Symbolbild-Generierung, keine WebP-Konvertierung in `800px` und `1600px` (`sharp` / Cloudflare-kompatible Verarbeitung), kein Upload in `blog-images` und keine Speicherung in `beitraege` / `bilder`.
-- **Etappe 5 (Block-Inhalts-Editor & Freigabe):**
-  - Komplett offen: Keine Beitragsübersicht, kein Editor zum Bearbeiten/Verschieben der 5 Block-Typen, kein „Bild neu generieren“, kein Veröffentlichen-/Offline-Workflow (`status`).
-- **Testseite (Dynamischer Blog, SEO & Schema.org):**
-  - Komplett offen: Kein `@supabase/supabase-js` in `testseite/`, `testseite/src/app/blog/page.tsx` ist ein statischer Platzhalter, Detailseite `testseite/src/app/blog/[slug]/page.tsx` fehlt samt Block-Renderer, dynamischen SEO-Meta-Tags (`meta_titel`, `meta_beschreibung`), responsiven WebP-Bildern (`800px`/`1600px`) und Schema.org-JSON-LD (`FAQPage` / `BlogPosting`).
-  - RLS-Prüfung: `anon` hat aktuell keine `SELECT`-Policy auf `bilder` (für veröffentlichte Beiträge).
-- **Dokumentation & KI-Konventionen:**
-  - `ReadME.md` im Repo-Root enthält nur 2 URLs (es fehlen Node-Version, Startbefehle, Umgebungsvariablen, Migrations-Hinweise); `CLAUDE.md` / `.github/copilot-instructions.md` laut `Arbeiten_mit_KI.md` fehlen noch.
+**Stand:** 16.12.2026 (Basis: `main` nach Merge von PR #37)  
+**Benotung / Sprintwechsel:** 23.12.2026 (Restbudget aktueller Sprint: ca. **2 Stunden** für Steuerung, Testing & Abnahme)  
+**Grundlage:** Abgleich von `/docs` (`Anforderungen.md`, `Fachkonzept.md`, `SolutionDesign.md`, `Risiko.md`, `StakeholderAnalyse.md`, `Entscheidung_Cloudflare.md`, `Arbeiten_mit_KI.md`, `KRUGAblauf.bpmn`) mit dem aktuellen Code-Stand in `tool/`, `testseite/` und `supabase/`.
 
 ---
 
-## 2. Neue Arbeitspakete bis zum Sprintwechsel (23.12.2026)
+## 1. Aktueller Ist-Stand auf `main` (Basis bereits fertig)
 
-> **Empfohlene Arbeitsweise laut `/docs/Arbeiten_mit_KI.md`:** Jedes Arbeitspaket wird in einem eigenen `feature/...`-Branch umgesetzt, lokal + im Cloudflare-Preview getestet und nach 2-stufigem Review (KI + Teammitglied) per Pull Request nach `main` gemergt.
+- **Datenbank & Storage (`supabase/`):** 6 Tabellen (`kunden`, `crawl_seiten`, `suchbegriffe`, `vorlagen`, `beitraege`, `bilder`), SEO-CHECK-Constraints (`titel <= 100`, `meta_titel <= 60`, `meta_beschreibung <= 160`), Status-Check, RLS-Policies, `blog-images`-Bucket und Seed-Vorlage (`supabase/seed.sql`).
+- **Tool-Fundament (`tool/`):**
+  - Supabase Auth (Login/Logout im Dashboard + serverseitige Bearer-Token-Prüfung in `tool/src/lib/auth-server.ts`).
+  - Kundenverwaltung (`kunden` anlegen, filtern, löschen) in `tool/src/app/page.tsx`.
+  - Regelkonformer Cheerio-Crawler in `tool/src/app/api/crawl/route.ts` inkl. `robots.txt`-Parser (`tool/src/lib/robots.ts`), Rate-Limiting (max. 1 Anfrage/s), max. 50 Seiten, strukturiertem Format (`tool/src/lib/crawl-format.ts`) und duplikatfreiem Speichern in `crawl_seiten`.
+  - Cloudflare-Deployment über `@opennextjs/cloudflare` (`tool/wrangler.jsonc`, `tool/open-next.config.ts`) und `tool/.env.example` eingerichtet.
+- **Testseite-Fundament (`testseite/`):** Basispräsenz für *„Malerei Beispiel“* (`/`, `/leistungen/[slug]`, `/ueber-uns`, `/kontakt`, `/blog`-Platzhalter, `public/robots.txt`), `testseite/.env.example` und Live-Cloudflare-Deployment.
 
 ---
 
-### AP 1: Fundament, Sicherheit & regelkonformer Web-Crawler (Etappe 1 abschließen)
+## 2. Aktueller Sprint (bis 23.12.2026) — End-to-End MVP (~2 Stunden Steuerungs- & Testbudget)
+
+> **Sprint-Ziel:** Durchgängiger, live testbarer End-to-End-Durchlauf auf beiden Cloudflare-URLs: **Website crawlen → KI-Unternehmensprofil → Mangools-Keywords → KI-Blogbeitrag (5-Block-Schema) → Prüfen & Veröffentlichen → Echtzeit-Anzeige auf der Testseite inkl. SEO-Meta-Tags & Schema.org-FAQs.**
+
+---
+
+### AP 1: Kunden-Workspace & KI-Unternehmensprofil (Etappe 2 – Gemini Prompt 1)
+*Geschätzter Nutzer-Aufwand (Test & Abnahme): ~20 Min.*
 
 - **Fachliche User Story:**  
-  Als Content-Manager bei KRUG möchte ich mich sicher im Tool anmelden und Kunden-Websites ressourcenschonend sowie regelkonform (`robots.txt`, max. 1 Anfrage/Sekunde) crawlen lassen, sodass alle relevanten Seiteninhalte (Titel, Überschriften, Meta-Daten, Haupttext) ohne Duplikate dauerhaft beim Kunden gespeichert werden und Unbefugte keine API-Aufrufe auslösen können.
+  Als Content-Manager bei KRUG möchte ich aus den gecrawlten Seiten eines Kunden per Klick automatisch ein faktenbasiertes Unternehmensprofil und passende SEO-Startbegriffe auf österreichischem Deutsch generieren, einsehen und bei Bedarf anpassen können.
 
 - **Technische Sub-Tasks („huckepack“):**
-  - [x] Sicherheitsbereinigung: `docs/Geheim.md` entfernen (und Zugangsdaten/Mangools-Key rotieren) sowie vollständige Vorlagen `tool/.env.example` und `testseite/.env.example` ohne echte Werte anlegen.
-  - [x] Altlasten in `tool/` bereinigen: doppelten Client `tool/src/app/lib/supabase.ts` und veraltete `tool/src/app/components/AuthGuard.tsx` entfernen bzw. auf den aktuellen Login-Flow anpassen; Tippfehler-Route `tool/src/app/api/test-superbase/route.ts` bereinigen oder entfernen.
-  - [x] Serverseitigen Auth-Helper `tool/src/lib/auth-server.ts` erstellen, der den `Authorization: Bearer <access_token>`-Header gegen Supabase validiert und einen authentifizierten Supabase-Client für API-Routen liefert.
-  - [x] Crawler in `tool/src/app/api/crawl/route.ts` härten:
-    - [x] Auth-Check über `tool/src/lib/auth-server.ts` erzwingen.
-    - [x] `robots.txt`-Abruf und -Auswertung (`Disallow`-Regeln für eigenen User-Agent / `*`) implementieren (`tool/src/lib/robots.ts`) sowie `testseite/public/robots.txt` anlegen.
-    - [x] Rate-Limiting / Throttle auf maximal 1 Anfrage pro Sekunde (mind. 1.000 ms Pause zwischen Requests) einbauen.
-    - [x] Text-Kürzung sinnvoll anheben (5.000 Zeichen) und `h1`, `ueberschriften` (`h1–h3`), `meta_beschreibung` sowie Haupttext strukturiert in `crawl_seiten.inhalt` speichern (`tool/src/lib/crawl-format.ts`).
-    - [x] Schema-Mismatch beheben (nur existierende Spalten `kunde_id`, `url`, `titel`, `inhalt` verwenden) und vor dem Speichern alte `crawl_seiten` des Kunden ersetzen, um Duplikate zu vermeiden.
-  - [x] Frontend `tool/src/app/page.tsx` anpassen: Dashboard-Funktionen klar an den Login-Status binden, Bearer-Token an `/api/crawl` übergeben und automatisches + duplikatfreies Speichern integrieren.
-  - [x] Cloudflare-Build-Setup für `tool/` angleichen (`tool/package.json` um `@opennextjs/cloudflare` und `wrangler` erweitern; `tool/open-next.config.ts`, `tool/wrangler.jsonc`, `tool/public/_headers` und `tool/cloudflare-env.d.ts` anlegen).
+  - [ ] `@google/genai` und `zod` in `tool/package.json` installieren; `GEMINI_API_KEY` für lokale & Cloudflare-Umgebung nutzen.
+  - [ ] Zentrale `zod`-Schemas in `tool/src/lib/schemas.ts` anlegen (`KundenProfilSchema` mit Zielgruppe, Leistungen, Region, Tonalität und `startbegriffe: string[]`).
+  - [ ] Wiederverwendbaren Gemini-Helper `tool/src/lib/gemini.ts` erstellen (JSON-Ausgabe, System-Instruction für österreichisches Deutsch & striktes Halluzinationsverbot, `zod`-Validierung inkl. max. 1 automatischem Retry bei ungültigem JSON).
+  - [ ] Authentifizierte API-Route `tool/src/app/api/profile/route.ts` implementieren: lädt `crawl_seiten` des Kunden und `prompt_1` aus `vorlagen`, ruft Gemini auf und speichert das Ergebnis in `kunden.profil` sowie `kunden.startbegriffe`.
+  - [ ] Kunden-Detailseite `tool/src/app/kunden/[id]/page.tsx` mit Etappen-Struktur anlegen und jede Kundenkarte in `tool/src/app/page.tsx` dorthin verlinken.
+  - [ ] UI-Komponente `tool/src/components/ProfilSection.tsx` umsetzen (Profil generieren/aktualisieren, Profil anzeigen, `startbegriffe` bearbeiten & speichern).
 
 - **Akzeptanzkriterium:**
-  - **Lokal:** Ohne Login liefert `POST /api/crawl` HTTP `401`. Nach Login crawlt das Tool `http://localhost:3001` (oder die Live-Testseite) mit messbarem Abstand von >= 1 s pro Request, respektiert Disallow-Regeln einer `robots.txt`, speichert die Seiten ohne Schemafehler in `crawl_seiten` und erzeugt bei erneutem Crawl desselben Kunden keine Duplikate. `npm run build` (und `npm run preview`) in `tool/` laufen fehlerfrei durch.
-  - **Live:** Auf `https://4a-tool-fuer-content-generierung.thalhammern23076.workers.dev/` ist der Login aktiv, unauthentifizierte API-Aufrufe werden abgewiesen und ein Crawl der Live-Testseite (`https://4a-tool-fuer-content-generierung-testsite.thalhammern23076.workers.dev/`) wird sauber in Supabase persistiert. `docs/Geheim.md` existiert nicht mehr im Branch/Repo.
+  - **Lokal:** Klick auf „Firmenprofil erstellen“ bei *Malerei Beispiel* speichert valides JSON in `kunden.profil` und `kunden.startbegriffe` ohne erfundene Fakten/Preise; `POST /api/profile` ohne Login liefert `401`.
+  - **Cloudflare:** Auf der Live-Tool-URL lässt sich `/kunden/[id]` öffnen, das Profil live generieren und bleibt nach Reload erhalten.
 
 ---
 
-### AP 2: Kunden-Workspace & KI-Unternehmensprofil (Etappe 2 – Gemini Prompt 1)
+### AP 2: Automatisierte Keyword-Recherche & Vorfilterung (Etappe 3 – Mangools API)
+*Geschätzter Nutzer-Aufwand (Test & Abnahme): ~25 Min.*
 
 - **Fachliche User Story:**  
-  Als Content-Manager möchte ich aus den gecrawlten Website-Inhalten eines Kunden per Klick automatisch ein faktenbasiertes Unternehmensprofil (Zielgruppe, Leistungen, Region, Tonalität) sowie passende SEO-Startbegriffe auf österreichischem Deutsch erstellen, prüfen und bei Bedarf anpassen können.
+  Als Content-Manager möchte ich zu den Startbegriffen eines Kunden automatisch verwandte Keywords mit Suchvolumen und Schwierigkeit über Mangools abrufen, wobei schwache oder unpassende Begriffe automatisch aussortiert werden und unser API-Budget streng geschützt bleibt, damit ich das beste Keyword für einen Blogbeitrag auswählen kann.
 
 - **Technische Sub-Tasks („huckepack“):**
-  - [ ] Gemini-SDK (`@google/genai`) und `zod` in `tool/package.json` einbinden; `GEMINI_API_KEY` in `tool/.env.example` dokumentieren.
-  - [ ] Zentrale Schemas & Typen in `tool/src/lib/schemas.ts` definieren (`KundenProfilSchema` inkl. `startbegriffe: string[]` mit sinnvollen Grenzen).
-  - [ ] Wiederverwendbaren Gemini-Wrapper `tool/src/lib/gemini.ts` erstellen: strukturierte JSON-Antworten, strenge System-Instruction (*österreichisches Deutsch, striktes Verbot erfundener Fakten/Preise/Auszeichnungen*), `zod`-Validierung und automatischer Retry (maximal 1 Wiederholungsversuch bei ungültigem JSON).
-  - [ ] API-Route `tool/src/app/api/profile/route.ts` (geschützt via `auth-server.ts`) implementieren: lädt `crawl_seiten` des Kunden und `prompt_1` aus `vorlagen`, ruft Gemini auf und speichert das validierte Ergebnis in `kunden.profil` und `kunden.startbegriffe`.
-  - [ ] Kunden-Detailseite `tool/src/app/kunden/[id]/page.tsx` mit klarer 5-Etappen-Navigation (1. Crawl -> 2. Profil -> 3. Keywords -> 4. Beitrag -> 5. Editor) anlegen und von der Kundenübersicht (`tool/src/app/page.tsx`) verlinken.
-  - [ ] UI-Komponente `tool/src/components/ProfilSection.tsx` für Etappe 2 erstellen: Button „Firmenprofil erstellen/aktualisieren“, übersichtliche Darstellung des Profils sowie Bearbeiten/Speichern der `startbegriffe` in Supabase.
+  - [ ] Code-seitige Filter-Logik in `tool/src/lib/keyword-filter.ts` implementieren (Ausschluss bei Suchvolumen `< 20`, Konkurrenzmarken, unpassender Kaufabsicht sowie Deduplizierung & Ranking).
+  - [ ] Mangools-Client `tool/src/lib/mangools.ts` für `/kwfinder/related-keywords` bauen:
+    - [ ] Hard-Limit auf maximal **9 API-Aufrufe pro Durchlauf** (`docs/Risiko.md`).
+    - [ ] HTTP-`429`-Behandlung: Warteschleife anhand `retry_after` bei Rate-Limit, aber sofortiger harter Abbruch mit klarer Meldung bei Credit-Limit.
+  - [ ] Authentifizierte API-Route `tool/src/app/api/keywords/route.ts` erstellen: liest `kunden.startbegriffe` & `kunden.profil`, ruft Mangools ab, filtert im Code und speichert Ergebnisse per Upsert in `suchbegriffe` (`unique(kunde_id, begriff)`).
+  - [ ] UI-Komponente `tool/src/components/KeywordSection.tsx` in `tool/src/app/kunden/[id]/page.tsx` integrieren: Button „Keywords recherchieren“, sortierbare Tabelle (`begriff`, `suchvolumen`, `schwierigkeit`), API-Call-Zähler und Ziel-Keyword-Auswahl (`ausgewaehlt = true`).
 
 - **Akzeptanzkriterium:**
-  - **Lokal:** Für den angelegten Kunden *„Malerei Beispiel“* werden die gespeicherten `crawl_seiten` über `POST /api/profile` verarbeitet. In Supabase sind `kunden.profil` und `kunden.startbegriffe` mit validem JSON befüllt; die Inhalte enthalten ausschließlich Fakten der Website (z. B. Wels, Innenanstrich, Fassadenanstrich, Tapezieren – keine erfundenen Preise). Ein künstlich provozierter JSON-Validierungsfehler löst genau 1 automatischen Retry aus.
-  - **Live:** Im Live-Tool öffnet ein Klick auf den Kunden die Detailseite `/kunden/[id]`; Profil und Startbegriffe werden live über Gemini generiert, nach Reload persistent aus Supabase geladen und lassen sich manuell nachbearbeiten.
+  - **Lokal:** Ein Durchlauf führt max. 9 Mangools-Calls aus, verwirft Begriffe mit Suchvolumen `< 20` und speichert die Ergebnisse per Upsert in `suchbegriffe`; ein ausgewählter Begriff wird als `ausgewaehlt = true` markiert.
+  - **Cloudflare:** Auf der Live-Tool-URL liefert die Keyword-Recherche echte Mangools-Metriken (oder eine klare UI-Fehlermeldung bei erschöpften Credits) und speichert die Auswahl persistent.
 
 ---
 
-### AP 3: Automatisierte Keyword-Recherche & Vorfilterung (Etappe 3 – Mangools API)
+### AP 3: KI-Blogbeitrags-Generierung im strikten 5-Block-Schema (Etappe 4 – Gemini Prompt 2)
+*Geschätzter Nutzer-Aufwand (Test & Abnahme): ~25 Min.*
 
 - **Fachliche User Story:**  
-  Als Content-Manager möchte ich auf Basis der Startbegriffe eines Kunden automatisch verwandte Keywords samt Suchvolumen und Schwierigkeit über Mangools abrufen, wobei unpassende oder zu schwache Begriffe automatisch aussortiert werden und das API-Budget streng geschützt bleibt, damit ich direkt das vielversprechendste Keyword für den nächsten Blogbeitrag auswählen kann.
+  Als Content-Manager möchte ich für ein ausgewähltes Keyword per Klick einen vollständigen, faktengetreuen SEO-Blogbeitrag auf österreichischem Deutsch erzeugen lassen, der strikt aus den fünf erlaubten Inhaltsblöcken (Überschrift, Absatz, Bildplatzhalter, Liste, FAQ) besteht und als Entwurf gespeichert wird.
 
 - **Technische Sub-Tasks („huckepack“):**
-  - [ ] `MANGOOLS_API_KEY` (und ggf. Region/Sprache für Österreich: `location_id` / `language_id`) in `tool/.env.example` dokumentieren.
-  - [ ] Reine, testbare Filter-Logik in `tool/src/lib/keyword-filter.ts` implementieren:
-    - [ ] Aussortieren von Keywords mit Suchvolumen `< 20`.
-    - [ ] Aussortieren offensichtlicher Konkurrenzmarken / fremder Firmennamen sowie unpassender transaktionaler/irrelevanter Begriffe (konfigurierbare Ausschlussregeln + Kundenkontext).
-    - [ ] Deduplizierung und Ranking nach Potenzial (Suchvolumen vs. Schwierigkeit).
-  - [ ] Mangools-API-Client in `tool/src/lib/mangools.ts` für `/kwfinder/related-keywords` (und optional `/kwfinder/serps` für die Top-Kandidaten) implementieren:
-    - [ ] Hard-Limit auf maximal **9 API-Aufrufe pro Durchlauf** (Budgetschutz laut `Risiko.md`).
-    - [ ] HTTP-`429`-Behandlung: Bei Rate-Limit automatische Warteschleife anhand von `retry_after`; bei Credit-Limit sofortiger harter Abbruch mit klarer Fehlermeldung fürs UI.
-  - [ ] API-Route `tool/src/app/api/keywords/route.ts` (authentifiziert) erstellen: liest `kunden.startbegriffe` & `kunden.profil`, ruft `mangools.ts` auf, filtert über `keyword-filter.ts`, speichert Ergebnisse per Upsert in `suchbegriffe` (`unique(kunde_id, begriff)`) und liefert Filter-Statistiken zurück.
-  - [ ] UI-Komponente `tool/src/components/KeywordSection.tsx` in `tool/src/app/kunden/[id]/page.tsx` einbinden: Button „Keywords recherchieren“, sortierbare Tabelle (`begriff`, `suchvolumen`, `schwierigkeit`), Anzeige verworfener Begriffe/API-Aufrufzähler sowie Auswahl-Funktion (`ausgewaehlt = true` in `suchbegriffe`).
+  - [ ] Striktes Blog-Schema (`BeitragGenerationSchema`) in `tool/src/lib/schemas.ts` ergänzen: `titel` (<= 100 Zeichen), `meta_titel` (<= 60 Zeichen), `meta_beschreibung` (<= 160 Zeichen), `slug` und `inhalt` als diskriminierte Union ausschließlich aus `ueberschrift`, `absatz`, `bild` (inkl. `prompt` & `alt`), `liste` und `faq`.
+  - [ ] Slug-Normalisierung & Kollisionsprüfung in `tool/src/lib/slug.ts` umsetzen (Umlaute `ä/ö/ü/ß` sauber auflösen, Eindeutigkeit pro Kunde sicherstellen).
+  - [ ] Authentifizierte API-Route `tool/src/app/api/generate-post/route.ts` erstellen: lädt `kunden.profil`, `crawl_seiten`, gewähltes Keyword (`suchbegriffe`) sowie `prompt_2`/`wireframe` aus `vorlagen`, ruft Gemini via `tool/src/lib/gemini.ts` (+ 1x Auto-Retry) auf und speichert den Artikel mit `status = 'entwurf'` in `beitraege`.
+  - [ ] Beitragsliste & Trigger in `tool/src/components/BeitraegeSection.tsx` (eingebunden in `tool/src/app/kunden/[id]/page.tsx`) anlegen: Button „Beitrag generieren“, Status-Badge (`entwurf` / `veroeffentlicht` / `offline`) und Link zur Prüfansicht.
 
 - **Akzeptanzkriterium:**
-  - **Lokal:** Ein Durchlauf für *„Malerei Beispiel“* führt nachweislich maximal 9 Mangools-API-Requests aus, filtert alle Begriffe mit `suchvolumen < 20` und Konkurrenzbegriffe aus und speichert die verbleibenden Keywords per Upsert in `suchbegriffe`. Ein simulierter HTTP-429-Rate-Limit-Response wartet `retry_after` ab; ein simuliertes Credit-Limit bricht sofort ab und zeigt eine verständliche Fehlermeldung im UI.
-  - **Live:** Im Live-Tool werden für einen Kunden echte Mangools-Daten geladen, in der Tabelle nach Suchvolumen/Schwierigkeit angezeigt und die Auswahl eines Ziel-Keywords bleibt nach Neuladen der Seite erhalten.
+  - **Lokal:** `POST /api/generate-post` erzeugt einen validen Datensatz in `beitraege` (`status = 'entwurf'`), hält alle DB-Längenlimits (100 / 60 / 160) ein, nutzt ausschließlich die 5 Block-Typen inkl. FAQ-Block und bleibt faktengetreu auf österreichischem Deutsch.
+  - **Cloudflare:** Auf der Live-Tool-URL wird ein kompletter Blog-Entwurf ohne Timeout erzeugt und erscheint sofort in der Beitragsliste des Kunden.
 
 ---
 
-### AP 4: KI-Beitragsgenerierung im strikten 5-Block-Schema (Etappe 4a – Gemini Prompt 2)
+### AP 4: Basis-Prüfansicht & Freigabe-Workflow (Etappe 5 – MVP-Publish)
+*Geschätzter Nutzer-Aufwand (Test & Abnahme): ~20 Min.*
 
 - **Fachliche User Story:**  
-  Als Content-Manager möchte ich für ein ausgewähltes Keyword per Klick einen vollständigen, faktengetreuen SEO-Blogbeitrag auf österreichischem Deutsch erzeugen lassen, der strikt aus den fünf erlaubten Inhaltsblöcken (Überschrift, Absatz, Bildplatzhalter mit Bildbeschreibung, Liste, FAQ) besteht und als Entwurf gespeichert wird.
+  Als Content-Manager möchte ich einen KI-Entwurf vor der Veröffentlichung prüfen, Titel, SEO-Metadaten und Texte direkt korrigieren und den Beitrag per Klick veröffentlichen oder wieder offline nehmen können.
 
 - **Technische Sub-Tasks („huckepack“):**
-  - [ ] Striktes Blog-Schema in `tool/src/lib/schemas.ts` mit `zod` definieren:
-    - [ ] Metadaten exakt passend zu den DB-Constraints: `titel` (<= 100 Zeichen), `meta_titel` (<= 60 Zeichen), `meta_beschreibung` (<= 160 Zeichen), URL-sicherer `slug`.
-    - [ ] Diskriminierte Union für `inhalt`-Blöcke – ausschließlich: `ueberschrift` (`ebene: 2 | 3`, `text`), `absatz` (`text`), `bild` (`prompt`, `alt`, optional `url_800`, `url_1600`, `bild_id`), `liste` (`stil: 'bullet' | 'nummeriert'`, `eintraege: string[]`), `faq` (`eintraege: { frage: string; antwort: string }[]`).
-  - [ ] Slug-Generator & Eindeutigkeits-Helper in `tool/src/lib/slug.ts` erstellen (Umlaute `ä/ö/ü/ß` sauber normalisieren, Kollisionsprüfung gegen `beitraege(kunde_id, slug)`).
-  - [ ] API-Route `tool/src/app/api/generate-post/route.ts` (authentifiziert) implementieren:
-    - [ ] Lädt Kunde (`profil`), gespeicherte Crawl-Fakten, Ziel-Keyword (`suchbegriffe`) sowie `prompt_2` & `wireframe` aus `vorlagen`.
-    - [ ] Ruft Gemini via `tool/src/lib/gemini.ts` auf (österreichisches Deutsch, keine erfundenen Fakten/Preise/Auszeichnungen, `zod`-Validierung + 1x Auto-Retry).
-    - [ ] Speichert Beitrag mit `status = 'entwurf'` in `beitraege` (inkl. sauberer Behandlung des `unique(suchbegriff_id)`-Constraints beim Neu-Generieren/Überschreiben eines Entwurfs gemäß `KRUGAblauf.bpmn`).
-  - [ ] Beitragsübersicht & Generierungs-Trigger in `tool/src/components/BeitraegeSection.tsx` (eingebunden in `tool/src/app/kunden/[id]/page.tsx`) umsetzen: Status-Badges (`entwurf`, `veroeffentlicht`, `offline`), Button „Beitrag generieren“ für das gewählte Keyword und Link zum Editor.
+  - [ ] Beitrags-Detail-/Prüfseite `tool/src/app/kunden/[id]/beitraege/[beitragId]/page.tsx` erstellen (lädt den Beitrag aus `beitraege`).
+  - [ ] Metadaten-Komponente `tool/src/components/editor/MetaEditor.tsx` mit Live-Zeichenzählern und Validierung gegen die DB-Limits (`titel <= 100`, `meta_titel <= 60`, `meta_beschreibung <= 160`) umsetzen.
+  - [ ] Basis-Bearbeitungsansicht `tool/src/components/editor/BasicBlockReview.tsx` für die 5 Block-Typen erstellen (Texte, Listenpunkte und FAQ-Antworten direkt prüf- und änderbar).
+  - [ ] Speicher- & Status-Aktionen einbauen: „Entwurf speichern“ (mit `zod`-Check vor Update), „Veröffentlichen“ (`status = 'veroeffentlicht'`), „Offline nehmen“ (`status = 'offline'`) sowie Direktlink zur Testseiten-URL (`/blog/<slug>`).
 
 - **Akzeptanzkriterium:**
-  - **Lokal:** Nach Auswahl eines Keywords erzeugt `POST /api/generate-post` einen gültigen Datensatz in `beitraege` mit `status = 'entwurf'`. Alle Längen-Checks (`titel <= 100`, `meta_titel <= 60`, `meta_beschreibung <= 160`) sind erfüllt; `inhalt` enthält ausschließlich die 5 erlaubten Block-Typen inkl. mindestens eines `faq`- und `bild`-Blocks; der Text ist in österreichischem Deutsch verfasst und erfindet keine Betriebsdaten.
-  - **Live:** Auf der Live-Tool-URL lässt sich für *„Malerei Beispiel“* ein kompletter Entwurf generieren, in der Kunden-Übersicht anzeigen und bei Bedarf neu generieren, ohne dass Timeouts oder DB-Constraint-Fehler auftreten.
+  - **Lokal:** Änderungen an Metadaten und Textblöcken werden in Supabase gespeichert; Zeichenlimits verhindern ungültige Updates; Statuswechsel auf `'veroeffentlicht'` bzw. `'offline'` wird sofort in der DB übernommen.
+  - **Cloudflare:** Ein im Live-Tool geprüfter Beitrag lässt sich per Klick veröffentlichen und behält alle Änderungen nach Reload.
 
 ---
 
-### AP 5: KI-Bildgenerierung, WebP-Pipeline (800px & 1600px) & Supabase Storage (Etappe 4b)
+### AP 5: Dynamische Blog-Anbindung, SEO-Meta-Tags & Schema.org auf der Testseite
+*Geschätzter Nutzer-Aufwand (Test & Abnahme): ~25 Min. (inkl. E2E-Abnahme)*
 
 - **Fachliche User Story:**  
-  Als Content-Manager möchte ich, dass zu den Bildbeschreibungen meines Blogbeitrags automatisch passende Symbolbilder erzeugt, platzsparend als WebP in 800 px und 1600 px gespeichert und direkt im Beitrag verknüpft werden – und dass ich einzelne Bilder bei Nichtgefallen gezielt neu generieren lassen kann.
+  Als Website-Besucher und für Suchmaschinen möchte ich freigegebene Blogbeiträge sofort und ohne Cache-Verzögerung auf der Testseite lesen können – sauber als HTML gerendert, mit korrekten SEO-Meta-Tags und Schema.org-FAQ-Strukturdaten –, während Entwürfe und offline gesetzte Beiträge strikt verborgen bleiben.
 
 - **Technische Sub-Tasks („huckepack“):**
-  - [ ] Bildverarbeitung (`sharp` für Node.js + Edge/Cloudflare-Kompatibilitätsstrategie, z. B. WebP-Encoder/Cloudflare-Images-Fallback prüfen, da native `sharp`-Binaries nicht direkt im Cloudflare-Worker laufen) dokumentieren und in `tool/src/lib/image-processing.ts` kapseln, sodass exakt zwei WebP-Dateien (`800px` und `1600px` Breite) entstehen.
-  - [ ] Bildgenerierung über die Gemini API (Image Generation / Imagen) in `tool/src/lib/gemini-image.ts` implementieren, inkl. Fehlerbehandlung und max. 1 Retry.
-  - [ ] API-Route `tool/src/app/api/generate-image/route.ts` (authentifiziert) erstellen:
-    - [ ] Nimmt `beitrag_id`, `block_index` (oder `block_id`) und `prompt` entgegen.
-    - [ ] Erzeugt das Symbolbild, konvertiert in WebP (`800px` und `1600px`) und lädt beide Varianten in den Supabase Storage Bucket `blog-images` unter sauberem Pfad (`<kunde_id>/<beitrag_id>/<uuid>-800.webp` & `-1600.webp`) hoch.
-    - [ ] Legt die zwei Einträge in der Tabelle `bilder` (`beitrag_id`, `storage_pfad`, `breite`, `format: 'webp'`) an und aktualisiert die URLs (`url_800`, `url_1600`) im entsprechenden `bild`-Block von `beitraege.inhalt`.
-  - [ ] Automatischen/angeleiteten Bild-Generierungsschritt im UI nach der Texterstellung sowie einen „Bild neu generieren“-Trigger vorbereiten (um Worker-Timeouts bei mehreren Bildern zu vermeiden, pro Bild als eigener Request).
-  - [ ] Supabase-Migration `supabase/migrations/<timestamp>_bilder_public_read.sql` ergänzen, damit `anon` (Testseite) Metadaten aus `bilder` für veröffentlichte Beiträge lesen darf (falls benötigt).
+  - [ ] `@supabase/supabase-js` in `testseite/package.json` installieren und Client in `testseite/src/lib/supabase.ts` anlegen.
+  - [ ] Blog-Übersicht `testseite/src/app/blog/page.tsx` auf `export const dynamic = "force-dynamic"` umstellen: lädt bei jedem Seitenaufruf alle `beitraege` mit `status = 'veroeffentlicht'` (optional gefiltert nach `NEXT_PUBLIC_KUNDE_ID`) live aus Supabase und verlinkt auf `/blog/[slug]`.
+  - [ ] Beitrags-Detailseite `testseite/src/app/blog/[slug]/page.tsx` (`export const dynamic = "force-dynamic"`) anlegen:
+    - [ ] Lädt Beitrag anhand `slug` + `status = 'veroeffentlicht'`; bei unbekanntem Slug, `entwurf` oder `offline` wird `notFound()` (HTTP 404) zurückgegeben.
+    - [ ] `generateMetadata` mit `meta_titel` und `meta_beschreibung` implementieren.
+    - [ ] Block-Renderer `testseite/src/components/BlogBlockRenderer.tsx` für alle 5 Block-Typen (`ueberschrift`, `absatz`, `bild`, `liste`, `faq`) erstellen.
+    - [ ] Valides **Schema.org JSON-LD** (`<script type="application/ld+json">`) für `FAQPage` (aus allen `faq`-Blöcken) und `BlogPosting` ausgeben.
 
 - **Akzeptanzkriterium:**
-  - **Lokal:** Ein Aufruf von `POST /api/generate-image` erzeugt ein thematisch passendes Symbolbild, legt zwei `.webp`-Dateien (800 px und 1600 px Breite) im Bucket `blog-images` ab, trägt beide in der Tabelle `bilder` ein und aktualisiert den `bild`-Block in `beitraege.inhalt`. Beide WebP-URLs lassen sich im Browser ohne Login öffnen.
-  - **Live:** Im Live-Tool auf Cloudflare Workers lassen sich Bilder ohne Runtime-Crash (insb. ohne Native-Binary-Fehler) generieren und neu generieren; die erzeugten WebP-Bilder werden im Tool-Preview sofort sichtbar.
+  - **Lokal:** Entwürfe liefern unter `/blog/<slug>` HTTP `404`. Nach „Veröffentlichen“ im Tool erscheint der Beitrag beim nächsten Reload sofort auf `/blog` und `/blog/<slug>` mit `<title>`, `<meta name="description">` und gültigem `FAQPage`-JSON-LD im HTML-Quelltext.
+  - **Cloudflare:** Kompletter End-to-End-Durchlauf auf den beiden Live-Workers-URLs (im Tool veröffentlichen → ohne Redeploy sofort live auf `https://4a-tool-fuer-content-generierung-testsite.thalhammern23076.workers.dev/blog` sichtbar).
 
 ---
 
-### AP 6: Block-Inhalts-Editor & Freigabe-Workflow (Etappe 5)
+## 3. Nächster Sprint (nach dem 23.12.2026) — Erweiterungen, Bilder, Voll-Editor & Feinschliff
+
+> **Sprint-Ziel:** Alle verbleibenden KRUG-Detailanforderungen (WebP-Bildpipeline, vollwertiger Block-Editor, BPMN-Neu-Generierung, SERP-Vertiefung, Vorlagen-Verwaltung, Tests & Abnahme-Dokumentation) vollständig abschließen.
+
+---
+
+### AP 6: KI-Bildgenerierung, WebP-Pipeline (800px & 1600px) & Supabase Storage
 
 - **Fachliche User Story:**  
-  Als Content-Manager möchte ich jeden generierten Blogbeitrag vor der Veröffentlichung in einem übersichtlichen Block-Editor prüfen, Texte, Listen, FAQs und SEO-Metadaten korrigieren, Blöcke umsortieren, Bilder neu erzeugen lassen und den Beitrag per Klick veröffentlichen oder wieder offline nehmen.
+  Als Content-Manager möchte ich, dass zu den Bildbeschreibungen meines Beitrags automatisch passende Symbolbilder erzeugt, platzsparend als WebP in 800 px und 1600 px im Supabase Storage abgelegt und responsiv im Blog ausgespielt werden.
 
 - **Technische Sub-Tasks („huckepack“):**
-  - [ ] Editor-Route `tool/src/app/kunden/[id]/beitraege/[beitragId]/page.tsx` anlegen (lädt Beitrag + zugehörige Bilder aus Supabase).
-  - [ ] Metadaten-Formular `tool/src/components/editor/MetaEditor.tsx` erstellen: Bearbeitung von `titel`, `slug`, `meta_titel`, `meta_beschreibung` mit Live-Zeichenzählern und Warnung/Sperre bei Überschreitung der DB-Limits (`100` / `60` / `160`).
-  - [ ] Block-Editor `tool/src/components/editor/BlockEditor.tsx` für alle 5 Block-Typen umsetzen:
-    - [ ] Inline-Bearbeitung für `ueberschrift` (H2/H3 + Text), `absatz`, `liste` (Einträge hinzufügen/löschen/bearbeiten), `faq` (Frage/Antwort-Paare hinzufügen/löschen/bearbeiten) und `bild` (Vorschau, Alt-Text, Bild-Prompt bearbeiten + Button „Bild neu generieren“ über `/api/generate-image`).
-    - [ ] Blöcke verschieben (Nach oben / Nach unten), neuen Block (aus den 5 erlaubten Typen) einfügen und Block löschen.
-  - [ ] Freigabe- & Speicherleiste implementieren:
-    - [ ] „Entwurf speichern“ (validiert vor dem Update gegen `zod`-Schema aus `tool/src/lib/schemas.ts`).
-    - [ ] „Veröffentlichen“ (`status = 'veroeffentlicht'`), „Offline nehmen“ (`status = 'offline'`) und „Neu generieren“ (BPMN-Schleife mit Sicherheitsabfrage).
-    - [ ] Direktlink zur Live-Vorschau auf der Testseite (`/blog/<slug>`), sobald `status === 'veroeffentlicht'`.
+  - [ ] Bildgenerierung über Gemini Image Generation in `tool/src/lib/gemini-image.ts` (inkl. max. 1 Retry) implementieren.
+  - [ ] WebP-Konvertierung & Skalierung (`800px` und `1600px`) in `tool/src/lib/image-processing.ts` kapseln (`sharp` für Node.js + Cloudflare-Workers-kompatible Verarbeitung bzw. Fallback sicherstellen).
+  - [ ] Authentifizierte API-Route `tool/src/app/api/generate-image/route.ts` umsetzen: lädt beide WebP-Dateien in den Bucket `blog-images`, schreibt Referenzen in `bilder` (`beitrag_id`, `storage_pfad`, `breite`, `format: 'webp'`) und aktualisiert den `bild`-Block in `beitraege.inhalt`.
+  - [ ] Supabase-Migration `supabase/migrations/<timestamp>_bilder_public_read.sql` für öffentlichen Lesezugriff auf `bilder` veröffentlichter Beiträge anlegen.
+  - [ ] `testseite/src/components/BlogBlockRenderer.tsx` um responsives `<img srcSet="... 800w, ... 1600w" sizes="..." alt="..." />` erweitern.
 
 - **Akzeptanzkriterium:**
-  - **Lokal:** Im Editor lassen sich alle 5 Block-Typen bearbeiten, umsortieren, hinzufügen und löschen; Zeichenlimits verhindern ungültige DB-Updates; „Bild neu generieren“ tauscht das Bild sichtbar aus; ein Klick auf „Veröffentlichen“ setzt `beitraege.status` in Supabase auf `'veroeffentlicht'`, ein Klick auf „Offline nehmen“ auf `'offline'`.
-  - **Live:** Ein im Live-Tool bearbeiteter und veröffentlichter Beitrag speichert alle Block-Änderungen persistent in Supabase (bleiben nach Reload identisch) und ändert den Status zuverlässig.
+  - **Lokal:** `POST /api/generate-image` erzeugt zwei `.webp`-Dateien (800 px & 1600 px) in `blog-images`, legt die Datensätze in `bilder` an und bindet die Bilder im Beitrag ein.
+  - **Cloudflare:** Bildgenerierung läuft ohne Runtime-Fehler im Live-Tool und die WebP-Bilder laden auf der Live-Testseite responsiv im `<img srcSet>`.
 
 ---
 
-### AP 7: Dynamische Blog-Anbindung auf der Testseite, SEO/Schema.org & Abnahme-Doku
+### AP 7: Vollwertiger Block-Editor (Verschieben, Hinzufügen, Löschen & Bild neu generieren)
 
 - **Fachliche User Story:**  
-  Als Website-Besucher und für Suchmaschinen möchte ich alle im Tool freigegebenen Blogbeiträge sofort und ohne Verzögerung auf der Firmen-Testseite lesen können – sauber formatiert mit responsiven WebP-Bildern, korrekten SEO-Meta-Tags und strukturierten Schema.org-FAQ-Daten –, während Entwürfe und offline gesetzte Beiträge strikt verborgen bleiben.
+  Als Content-Manager möchte ich im Editor nicht nur Texte anpassen, sondern Blöcke frei verschieben, neue Blöcke aus den 5 erlaubten Typen einfügen, überflüssige Blöcke entfernen und einzelne Bilder gezielt neu generieren lassen.
 
 - **Technische Sub-Tasks („huckepack“):**
-  - [ ] `@supabase/supabase-js` in `testseite/package.json` installieren; Supabase-Client `testseite/src/lib/supabase.ts` und `testseite/.env.example` (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, optional `NEXT_PUBLIC_KUNDE_ID`) anlegen.
-  - [ ] Blog-Übersicht `testseite/src/app/blog/page.tsx` dynamisch anbinden (`export const dynamic = "force-dynamic"`): lädt bei jedem Seitenaufruf echtzeit alle `beitraege` mit `status = 'veroeffentlicht'` (neueste zuerst) aus Supabase und verlinkt auf `/blog/[slug]`.
-  - [ ] Beitrags-Detailseite `testseite/src/app/blog/[slug]/page.tsx` (`export const dynamic = "force-dynamic"`) erstellen:
-    - [ ] Lädt Beitrag anhand `slug` + `status = 'veroeffentlicht'`; bei unbekanntem Slug oder Status `entwurf`/`offline` wird `notFound()` (HTTP 404) ausgelöst.
-    - [ ] Implementiert `generateMetadata` mit `title: beitrag.meta_titel` und `description: beitrag.meta_beschreibung`.
-    - [ ] Erstellt Block-Renderer `testseite/src/components/BlogBlockRenderer.tsx`, der alle 5 Block-Typen (`ueberschrift`, `absatz`, `bild` mit responsivem `srcSet` für `800px`/`1600px` WebP + `alt`, `liste`, `faq`) semantisch sauber in HTML rendert.
-    - [ ] Gibt gültiges **Schema.org JSON-LD** (`<script type="application/ld+json">`) für `FAQPage` (aus allen `faq`-Blöcken) sowie `BlogPosting` aus.
-  - [ ] Projektdokumentation & Team-Konventionen finalisieren:
-    - [ ] `ReadME.md` im Repo-Root vollständig ausarbeiten (Projektübersicht, Node.js-Version, Einrichtung mit leerem Supabase-Projekt & Migrationen, alle Umgebungsvariablen, Start-/Build-/Deploy-Befehle für `tool/` und `testseite/`, Live-URLs).
-    - [ ] Projektregeln für KI-Assistenten (`CLAUDE.md` / `.github/copilot-instructions.md` gemäß `docs/Arbeiten_mit_KI.md`) anlegen und `docs/SolutionDesign.md` (Tabellenanzahl) kurz glattziehen.
+  - [ ] `tool/src/components/editor/BasicBlockReview.tsx` zu einem vollwertigen `tool/src/components/editor/BlockEditor.tsx` ausbauen.
+  - [ ] Aktionen pro Block umsetzen: Nach oben / Nach unten verschieben, Löschen, neuen Block (`ueberschrift`, `absatz`, `bild`, `liste`, `faq`) an beliebiger Position hinzufügen.
+  - [ ] Spezifische Block-Steuerung ergänzen: H2/H3-Auswahl bei `ueberschrift`, Listeneinträge hinzufügen/löschen/umschalten (`bullet`/`nummeriert`), FAQ-Paare hinzufügen/löschen.
+  - [ ] Bild-Block-Aktionen einbauen: Bildvorschau, Alt-Text & Prompt bearbeiten sowie Button „Bild neu generieren“ (Aufruf von `/api/generate-image` mit Ladezustand).
 
 - **Akzeptanzkriterium:**
-  - **Lokal:** Ein im lokalen Tool auf `entwurf` stehender Beitrag erscheint **nicht** unter `/blog` und liefert unter `/blog/<slug>` HTTP `404`. Sobald er im Tool auf `veroeffentlicht` gestellt wird, erscheint er nach einem einfachen Browser-Reload sofort auf `http://localhost:3001/blog` und `/blog/<slug>`. Im Seitenquelltext sind `<title>`, `<meta name="description">`, `<img srcset="...800... 800w, ...1600... 1600w">` und ein gültiges `<script type="application/ld+json">` mit `"@type": "FAQPage"` enthalten. `npm run preview` in `testseite/` läuft fehlerfrei.
-  - **Live:** Kompletter End-to-End-Durchlauf auf den Live-Cloudflare-URLs: *Malerei Beispiel* im Tool crawlen -> Profil erstellen -> Keywords abrufen -> Beitrag + WebP-Bilder generieren -> im Editor prüfen & veröffentlichen -> sofortiger Abruf auf `https://4a-tool-fuer-content-generierung-testsite.thalhammern23076.workers.dev/blog` und `/blog/<slug>` (und Prüfung der FAQ-Strukturdaten z. B. im Schema Markup Validator).
+  - **Lokal:** Alle 5 Block-Typen lassen sich hinzufügen, verschieben, bearbeiten und löschen; „Bild neu generieren“ ersetzt das Bild im Block und speichert den neuen Zustand sauber in `beitraege`.
+  - **Cloudflare:** Die geänderte Block-Reihenfolge und neu generierte Bilder werden nach dem Speichern exakt so auf der Live-Testseite gerendert.
 
 ---
 
-## 3. Empfohlener Zeitplan bis 23.12.2026
+### AP 8: BPMN-Neu-Generierungs-Schleife, Mehrere Entwürfe & SERP-Vertiefung
 
-| Zeitraum | Arbeitspaket | Fokus / Meilenstein |
-| :--- | :--- | :--- |
-| **16.–17.12.** | **AP 1** | Sicherheit (`Geheim.md`, Auth-Check), `robots.txt` + Rate-Limit im Crawler, Cloudflare-Setup `tool/` |
-| **17.–18.12.** | **AP 2** | Kunden-Detailansicht, Gemini-Wrapper (`zod` + Retry), Firmenprofil & Startbegriffe |
-| **18.–19.12.** | **AP 3** | Mangools-Client (429/Credit-Limit/Max 9 Calls), Vorfilterung, Keyword-Auswahl |
-| **19.–20.12.** | **AP 4** | Gemini Prompt 2 (5-Block-Schema, österr. Deutsch), Entwurf-Speicherung |
-| **20.–21.12.** | **AP 5** | Symbolbild-Generierung, WebP 800px/1600px, Upload in `blog-images` & `bilder` |
-| **21.–22.12.** | **AP 6** | Block-Editor (5 Typen bearbeiten/verschieben), Bild neu generieren, Freigabe-Workflow |
-| **22.–23.12.** | **AP 7** | Dynamischer Blog auf `testseite/` (Echtzeit, SEO-Tags, Schema.org FAQ), `ReadME.md` & E2E-Abnahme |
+- **Fachliche User Story:**  
+  Als Content-Manager möchte ich einen unpassenden Blog-Entwurf mit kurzem Feedback-Hinweis komplett neu generieren lassen, mehrere Entwürfe pro Kunde verwalten und bei Bedarf genauere SERP-Schwierigkeitswerte für Top-Keywords abrufen.
+
+- **Technische Sub-Tasks („huckepack“):**
+  - [ ] `tool/src/app/api/generate-post/route.ts` um optionales `feedback` (Redakteurs-Hinweis) und sauberes Neu-Generieren/Überschreiben bestehender Entwürfe (ohne `unique(suchbegriff_id)`-Fehler) gemäß `docs/KRUGAblauf.bpmn` erweitern.
+  - [ ] Button „Beitrag neu generieren“ mit Feedback-Feld und Sicherheitsabfrage in `tool/src/app/kunden/[id]/beitraege/[beitragId]/page.tsx` ergänzen.
+  - [ ] Mangools-Client `tool/src/lib/mangools.ts` optional um `/kwfinder/serps` für die Top-Kandidaten (strikt innerhalb des 9-Calls-Limits pro Durchlauf) erweitern.
+  - [ ] Filter- und Status-Tabs (`Alle`, `Entwürfe`, `Veröffentlicht`, `Offline`) in `tool/src/components/BeitraegeSection.tsx` einbauen.
+
+- **Akzeptanzkriterium:**
+  - **Lokal:** Ein Klick auf „Beitrag neu generieren“ ersetzt den Entwurf ohne DB-Constraint-Fehler; die Mangools-Recherche überschreitet auch mit SERP-Check nie 9 API-Calls.
+  - **Cloudflare:** Auf dem Live-Tool lassen sich Entwürfe gezielt neu generieren und nach Status filtern.
+
+---
+
+### AP 9: Vorlagen-/Prompt-Verwaltung & Dashboard-Fortschrittsübersicht
+
+- **Fachliche User Story:**  
+  Als Content-Manager möchte ich auf einen Blick im Haupt-Dashboard sehen, wie weit jeder Kunde im Workflow ist, und die KI-Vorlagen (`prompt_1`, `prompt_2`) zentral im Tool anpassen können, ohne dafür direkt in die Datenbank gehen zu müssen.
+
+- **Technische Sub-Tasks („huckepack“):**
+  - [ ] Dashboard `tool/src/app/page.tsx` um Status-Badges pro Kunde erweitern (Anzahl `crawl_seiten`, Profil erstellt, Keywords vorhanden, Anzahl veröffentlichter `beitraege`).
+  - [ ] Neue Seite `tool/src/app/vorlagen/page.tsx` + Navigation im Header anlegen, um Einträge aus `vorlagen` (`name`, `prompt_1`, `prompt_2`) anzusehen und zu bearbeiten (das 5-Block-`wireframe` bleibt gegen ungültige Typen geschützt).
+  - [ ] Vorlagen-Auswahl in `tool/src/components/ProfilSection.tsx` und `tool/src/components/BeitraegeSection.tsx` ermöglichen.
+
+- **Akzeptanzkriterium:**
+  - **Lokal:** Das Dashboard zeigt aktuelle Fortschritts-Badges je Kunde; Änderungen an einer Vorlage unter `/vorlagen` werden in Supabase gespeichert und beim nächsten Gemini-Aufruf verwendet.
+  - **Cloudflare:** Vorlagen-Verwaltung und Dashboard-Badges funktionieren im Live-Tool nach Login fehlerfrei.
+
+---
+
+### AP 10: Automatisierte Tests, KI-Konventionen & KRUG-Abnahme-Dokumentation
+
+- **Fachliche User Story:**  
+  Als Auftraggeber (KRUG) und Entwicklerteam möchten wir sicherstellen, dass Kernlogik automatisiert getestet ist, das Projekt anhand der `ReadME.md` auf einem leeren Supabase-Projekt reproduzierbar startet und alle Projektkonventionen sauber dokumentiert sind.
+
+- **Technische Sub-Tasks („huckepack“):**
+  - [ ] Test-Runner (z. B. `vitest`) in `tool/package.json` einrichten und Unit-Tests für `tool/src/lib/robots.ts`, `tool/src/lib/keyword-filter.ts`, `tool/src/lib/schemas.ts`, `tool/src/lib/slug.ts` und `tool/src/lib/crawl-format.ts` schreiben.
+  - [ ] `ReadME.md` im Repo-Root vollständig ausarbeiten (Node.js-Version, Einrichtung mit leerem Supabase-Projekt & Migrationen, alle Umgebungsvariablen, Start-/Build-/Deploy-Befehle für `tool/` & `testseite/`, Live-URLs).
+  - [ ] KI-Projektregeln in `CLAUDE.md` und `.github/copilot-instructions.md` gemäß `docs/Arbeiten_mit_KI.md` anlegen sowie kleinere Abweichungen in `docs/SolutionDesign.md` (6 statt 4 Tabellen) bereinigen.
+  - [ ] End-to-End-Abnahmecheck (inkl. Schema Markup Validator & Cloudflare-Preview für beide Apps) durchführen.
+
+- **Akzeptanzkriterium:**
+  - **Lokal:** `npm test`, `npx tsc --noEmit` und `npm run build` laufen in `tool/` und `testseite/` komplett grün; ein Setup-Durchlauf exakt nach `ReadME.md` funktioniert ohne undokumentierte Schritte.
+  - **Cloudflare:** Beide Live-Deployments (`tool` & `testseite`) bestehen den vollständigen End-to-End-Abnahmetest ohne Konsolen- oder Serverfehler.
+
+---
+
+## 4. Übersicht der Sprint-Aufteilung
+
+| Sprint | Pakete | Fokus | Zieltermin |
+| :--- | :--- | :--- | :--- |
+| **Aktueller Sprint (MVP)** | **AP 1 – AP 5** | Profil (Gemini 1) → Keywords (Mangools) → Blogpost (Gemini 2) → Basis-Prüfung & Freigabe → Live-Blog auf Testseite (SEO + Schema.org) | **23.12.2026** (~2 h Nutzer-Zeit) |
+| **Nächster Sprint (Vollausbau)** | **AP 6 – AP 10** | WebP-Bildpipeline (800/1600px) → Voll-Editor → BPMN-Neu-Generierung & SERP → Vorlagen-UI & Dashboard-Status → Tests & Abnahme-Doku | **Nach 23.12.2026** |
