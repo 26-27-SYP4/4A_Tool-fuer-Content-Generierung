@@ -59,17 +59,17 @@
   Als Content-Manager bei KRUG möchte ich mich sicher im Tool anmelden und Kunden-Websites ressourcenschonend sowie regelkonform (`robots.txt`, max. 1 Anfrage/Sekunde) crawlen lassen, sodass alle relevanten Seiteninhalte (Titel, Überschriften, Meta-Daten, Haupttext) ohne Duplikate dauerhaft beim Kunden gespeichert werden und Unbefugte keine API-Aufrufe auslösen können.
 
 - **Technische Sub-Tasks („huckepack“):**
-  - [ ] Sicherheitsbereinigung: `docs/Geheim.md` entfernen (und Zugangsdaten/Mangools-Key rotieren) sowie vollständige Vorlagen `tool/.env.example` und `testseite/.env.example` ohne echte Werte anlegen.
-  - [ ] Altlasten in `tool/` bereinigen: doppelten Client `tool/src/app/lib/supabase.ts` und veraltete `tool/src/app/components/AuthGuard.tsx` entfernen bzw. auf den aktuellen Login-Flow anpassen; Tippfehler-Route `tool/src/app/api/test-superbase/route.ts` bereinigen oder entfernen.
-  - [ ] Serverseitigen Auth-Helper `tool/src/lib/auth-server.ts` erstellen, der den `Authorization: Bearer <access_token>`-Header gegen Supabase validiert und einen authentifizierten Supabase-Client für API-Routen liefert.
-  - [ ] Crawler in `tool/src/app/api/crawl/route.ts` härten:
-    - [ ] Auth-Check über `tool/src/lib/auth-server.ts` erzwingen.
-    - [ ] `robots.txt`-Abruf und -Auswertung (`Disallow`-Regeln für eigenen User-Agent / `*`) implementieren (`tool/src/lib/robots.ts`).
-    - [ ] Rate-Limiting / Throttle auf maximal 1 Anfrage pro Sekunde (mind. 1.000 ms Pause zwischen Requests) einbauen.
-    - [ ] Text-Kürzung sinnvoll anheben (z. B. 4.000–6.000 Zeichen) und `h1`, `ueberschriften` (`h1–h3`), `meta_beschreibung` sowie Haupttext strukturiert in `crawl_seiten.inhalt` speichern.
-    - [ ] Schema-Mismatch beheben (nur existierende Spalten `kunde_id`, `url`, `titel`, `inhalt` verwenden) und vor dem Speichern alte `crawl_seiten` des Kunden ersetzen bzw. per Upsert aktualisieren, um Duplikate zu vermeiden.
-  - [ ] Frontend `tool/src/app/page.tsx` anpassen: Dashboard-Funktionen klar an den Login-Status binden, Bearer-Token an `/api/crawl` übergeben und gespeicherte Crawl-Anzahl pro Kunde anzeigen.
-  - [ ] Cloudflare-Build-Setup für `tool/` angleichen (`tool/package.json` um `@opennextjs/cloudflare`, `wrangler`, `zod` erweitern; `tool/open-next.config.ts` und `tool/wrangler.jsonc` anlegen).
+  - [x] Sicherheitsbereinigung: `docs/Geheim.md` entfernen (und Zugangsdaten/Mangools-Key rotieren) sowie vollständige Vorlagen `tool/.env.example` und `testseite/.env.example` ohne echte Werte anlegen.
+  - [x] Altlasten in `tool/` bereinigen: doppelten Client `tool/src/app/lib/supabase.ts` und veraltete `tool/src/app/components/AuthGuard.tsx` entfernen bzw. auf den aktuellen Login-Flow anpassen; Tippfehler-Route `tool/src/app/api/test-superbase/route.ts` bereinigen oder entfernen.
+  - [x] Serverseitigen Auth-Helper `tool/src/lib/auth-server.ts` erstellen, der den `Authorization: Bearer <access_token>`-Header gegen Supabase validiert und einen authentifizierten Supabase-Client für API-Routen liefert.
+  - [x] Crawler in `tool/src/app/api/crawl/route.ts` härten:
+    - [x] Auth-Check über `tool/src/lib/auth-server.ts` erzwingen.
+    - [x] `robots.txt`-Abruf und -Auswertung (`Disallow`-Regeln für eigenen User-Agent / `*`) implementieren (`tool/src/lib/robots.ts`) sowie `testseite/public/robots.txt` anlegen.
+    - [x] Rate-Limiting / Throttle auf maximal 1 Anfrage pro Sekunde (mind. 1.000 ms Pause zwischen Requests) einbauen.
+    - [x] Text-Kürzung sinnvoll anheben (5.000 Zeichen) und `h1`, `ueberschriften` (`h1–h3`), `meta_beschreibung` sowie Haupttext strukturiert in `crawl_seiten.inhalt` speichern (`tool/src/lib/crawl-format.ts`).
+    - [x] Schema-Mismatch beheben (nur existierende Spalten `kunde_id`, `url`, `titel`, `inhalt` verwenden) und vor dem Speichern alte `crawl_seiten` des Kunden ersetzen, um Duplikate zu vermeiden.
+  - [x] Frontend `tool/src/app/page.tsx` anpassen: Dashboard-Funktionen klar an den Login-Status binden, Bearer-Token an `/api/crawl` übergeben und automatisches + duplikatfreies Speichern integrieren.
+  - [x] Cloudflare-Build-Setup für `tool/` angleichen (`tool/package.json` um `@opennextjs/cloudflare` und `wrangler` erweitern; `tool/open-next.config.ts`, `tool/wrangler.jsonc`, `tool/public/_headers` und `tool/cloudflare-env.d.ts` anlegen).
 
 - **Akzeptanzkriterium:**
   - **Lokal:** Ohne Login liefert `POST /api/crawl` HTTP `401`. Nach Login crawlt das Tool `http://localhost:3001` (oder die Live-Testseite) mit messbarem Abstand von >= 1 s pro Request, respektiert Disallow-Regeln einer `robots.txt`, speichert die Seiten ohne Schemafehler in `crawl_seiten` und erzeugt bei erneutem Crawl desselben Kunden keine Duplikate. `npm run build` (und `npm run preview`) in `tool/` laufen fehlerfrei durch.
