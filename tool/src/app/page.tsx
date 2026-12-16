@@ -236,7 +236,14 @@ export default function Home() {
         }),
       });
 
-      const data = await res.json();
+      const data = (await res.json()) as {
+        error?: string;
+        seiten?: CrawledPage[];
+        robotsTxtGefunden?: boolean;
+        uebersprungenDurchRobots?: number;
+        rateLimitMs?: number;
+        gespeichert?: boolean;
+      };
       if (!res.ok) {
         setError(data.error || "Fehler beim Crawlen.");
       } else {

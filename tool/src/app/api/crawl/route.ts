@@ -19,7 +19,11 @@ export async function POST(req: Request) {
     }
     const { supabase } = auth;
 
-    const body = await req.json();
+    const body = (await req.json()) as {
+      url?: unknown;
+      kunde_id?: unknown;
+      maxPages?: unknown;
+    } | null;
     const startUrlRaw = typeof body?.url === "string" ? body.url.trim() : "";
     const kundeId =
       typeof body?.kunde_id === "string" ? body.kunde_id.trim() : "";
